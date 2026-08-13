@@ -1,0 +1,122 @@
+/* ================================================================ */
+/* SAVLICPGM_JOB - IBM i CLLE example                                */
+/*                                                                  */
+/* NOTE: This is a PARTIAL source example reconstructed from the     */
+/* documented portion of the supplied project material.             */
+/* The complete original source member was not included in the      */
+/* supplied document.                                                */
+/* ================================================================ */
+
+             PGM
+
+             /* ---------------------------------------------------- */
+             /* Configurable parameters / working variables         */
+             /* ---------------------------------------------------- */
+
+             DCL        VAR(&WAITSEC) TYPE(*DEC) LEN(5 0) VALUE(300)
+             DCL        VAR(&TMPSTMF) TYPE(*CHAR) LEN(256) +
+                          VALUE('/home/failsaves.csv')
+             DCL        VAR(&EMAIL) TYPE(*CHAR) LEN(128)
+             DCL        VAR(&SPLFNAME) TYPE(*CHAR) LEN(10)
+
+             DCL        VAR(&MSGID) TYPE(*CHAR) LEN(7)
+             DCL        VAR(&MSGDTA) TYPE(*CHAR) LEN(512)
+             DCL        VAR(&RCVDEV) TYPE(*CHAR) LEN(10)
+             DCL        VAR(&LICPGM) TYPE(*CHAR) LEN(10)
+             DCL        VAR(&REASON) TYPE(*CHAR) LEN(256)
+             DCL        VAR(&SQL) TYPE(*CHAR) LEN(2000)
+
+             /* ---------------------------------------------------- */
+             /* Clear previous failures                              */
+             /* ---------------------------------------------------- */
+
+             RUNSQL     SQL('DELETE FROM DENZO.FAILS') COMMIT(*NONE)
+             MONMSG     MSGID(CPF0000)
+
+             /* ---------------------------------------------------- */
+             /* Build temporary work table in QTEMP                  */
+             /* ---------------------------------------------------- */
+
+             RUNSQL     SQL('DROP TABLE QTEMP/LICWORK') +
+                          COMMIT(*NONE)
+             MONMSG     MSGID(CPF0000)
+
+             RUNSQL     SQL('CREATE TABLE QTEMP/LICWORK AS +
+                          (SELECT LICPGM FROM DENZO.LICLIST) +
+                          WITH DATA') COMMIT(*NONE)
+
+             MONMSG     MSGID(CPF0000) EXEC(DO)
+                SNDPGMMSG MSGID(CPF9898) MSGF(QCPFMSG) +
+                          MSGDTA('ERROR: could not create +
+                          QTEMP/LICWORK from DENZO.LICLIST; check +
+                          DENZO.LICLIST and privileges') +
+                          TOMSGQ(QSYSOPR) MSGTYPE(*ESCAPE)
+                RETURN
+             ENDDO
+
+             /* ---------------------------------------------------- */
+             /* Override database file and declare it                 */
+             /* ---------------------------------------------------- */
+
+             OVRDBF     FILE(LICWORK) TOFILE(QTEMP/LICWORK)
+             DCLF       FILE(LICWORK)
+
+READLOOP:
+             /* ---------------------------------------------------- */
+             /* Read next licensed program                            */
+             /* ---------------------------------------------------- */
+
+             RCVF
+             MONMSG     MSGID(CPF0864) EXEC(GOTO CMDLBL(ENDLOOP))
+
+             CHGVAR     VAR(&LICPGM) VALUE(%TRIM(&LICPGM))
+
+             /* ---------------------------------------------------- */
+             /* Prompt operator                                       */
+             /* ---------------------------------------------------- */
+
+             SNDPGMMSG  MSGID(CPF9898) MSGF(QCPFMSG) +
+                          MSGDTA('Save LICPGM ' *CAT &LICPGM +
+                          *TCAT ' ? enter device name (e.g.TAP01) +
+                          or SKIP:') +
+                          TOMSGQ(QSYSOPR) MSGTYPE(*INQ)
+
+             /* ---------------------------------------------------- */
+             /* Wait for operator response                            */
+             /* ---------------------------------------------------- */
+
+             RCVMSG     MSGQ(QSYSOPR) MSGTYPE(*RPY) +
+                          WAIT(&WAITSEC) MSGDTA(&MSGDTA) +
+                          SGID(&MSGID) RMV(*YES)
+
+             MONMSG     MSGID(CPF0000) EXEC(DO)
+
+                CHGVAR     VAR(&REASON) +
+                          VALUE('Operator timeout or RCVMSG error')
+
+                /* Failure logging shown in supplied material */
+                CHGVAR     VAR(&SQL) VALUE('INSERT INTO DENZO.FAILS +
+                          (LICPGM,REASON,JOBUSER) VALUES(''' *CAT +
+                          %TRIM(&LICPGM) *CAT ''',''' *CAT +
+                          %TRIM(&REASON) *CAT ''' USER)')
+
+                RUNSQL     SQL(&SQL) COMMIT(*NONE)
+
+                GOTO       CMDLBL(READLOOP)
+             ENDDO
+
+             /* ---------------------------------------------------- */
+             /* Remaining source was not included in supplied file. */
+             /* Expected continuation documented in the analysis:    */
+             /* - Process SKIP/device response                       */
+             /* - Run SAVLICPGM                                      */
+             /* - Log save success/failure                           */
+             /* - Export DENZO.FAILS to CSV                          */
+             /* - Email the CSV report                               */
+             /* ---------------------------------------------------- */
+
+ENDLOOP:
+             DLTOVR     FILE(LICWORK)
+             RETURN
+
+             ENDPGM
